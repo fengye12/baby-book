@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PDF 图片编辑器</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f0f2f5; min-height: 100vh; }
+    .toolbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+      background: #fff; padding: 12px 24px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+      display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    }
+    .toolbar h1 { font-size: 18px; color: #333; margin-right: 12px; }
+    .btn {
+      padding: 8px 16px; border: none; border-radius: 6px; cursor: pointer;
+      font-size: 14px; transition: all 0.2s;
+    }
+    .btn-primary { background: #1677ff; color: #fff; }
+    .btn-primary:hover { background: #4096ff; }
+    .btn-success { background: #52c41a; color: #fff; }
+    .btn-success:hover { background: #73d13d; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .container { margin-top: 70px; padding: 20px; display: flex; flex-direction: column; align-items: center; gap: 24px; }
+    .page-block { position: relative; display: inline-block; box-shadow: 0 4px 12px rgba(0,0,0,0.15); background: #fff; }
+    .page-block canvas { display: block; }
+    .page-label {
+      text-align: center; padding: 8px; font-size: 13px; color: #888; background: #fafafa;
+      border-top: 1px solid #eee;
+    }
+    .upload-area {
+      margin-top: 70px; display: flex; justify-content: center; align-items: center;
+      min-height: calc(100vh - 90px);
+    }
+    .upload-box {
+      width: 400px; padding: 60px 40px; background: #fff; border-radius: 12px;
+      border: 2px dashed #d9d9d9; text-align: center; cursor: pointer; transition: all 0.3s;
+    }
+    .upload-box:hover { border-color: #1677ff; background: #f0f5ff; }
+    .upload-box p { color: #999; margin-top: 12px; font-size: 14px; }
+    .upload-box .icon { font-size: 48px; color: #1677ff; }
+    .img-overlay {
+      position: absolute; cursor: move; border: 2px solid transparent;
+      user-select: none; touch-action: none;
+    }
+    .img-overlay:hover, .img-overlay.active { border-color: #1677ff; }
+    .img-overlay img { width: 100%; height: 100%; display: block; pointer-events: none; }
+    .img-overlay .resize-handle-br {
+      position: absolute; bottom: -5px; right: -5px; width: 14px; height: 14px;
+      background: #1677ff; border: 2px solid #fff; border-radius: 2px; cursor: nwse-resize;
+    }
+    .img-overlay .resize-handle-r {
+      position: absolute; top: 50%; right: -5px; width: 10px; height: 24px; transform: translateY(-50%);
+      background: #1677ff; border: 2px solid #fff; border-radius: 2px; cursor: ew-resize;
+    }
+    .img-overlay .resize-handle-b {
+      position: absolute; bottom: -5px; left: 50%; width: 24px; height: 10px; transform: translateX(-50%);
+      background: #1677ff; border: 2px solid #fff; border-radius: 2px; cursor: ns-resize;
+    }
+    .img-overlay .delete-btn {
+      position: absolute; top: -10px; right: -10px; width: 20px; height: 20px;
+      background: #ff4d4f; color: #fff; border: none; border-radius: 50%;
+      font-size: 12px; cursor: pointer; display: none; line-height: 20px; text-align: center;
+    }
+    .img-overlay:hover .delete-btn, .img-overlay.active .delete-btn { display: block; }
+    .img-overlay .crop-btn {
+      position: absolute; top: -10px; right: 14px; width: 20px; height: 20px;
+      background: #1677ff; color: #fff; border: none; border-radius: 50%;
+      font-size: 11px; cursor: pointer; display: none; line-height: 20px; text-align: center;
+    }
+    .img-overlay:hover .crop-btn, .img-overlay.active .crop-btn { display: block; }
+
+    /* 裁剪弹窗 */
+    .crop-modal {
+      display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.6); z-index: 300; justify-content: center; align-items: center;
+    }
+    .crop-modal.show { display: flex; }
+    .crop-box {
+      background: #fff; border-radius: 12px; padding: 20px; max-width: 90vw; max-height: 90vh;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.3); display: flex; flex-direction: column; align-items: center;
+    }
+    .crop-box h3 { margin-bottom: 12px; font-size: 16px; color: #333; }
+    .crop-container {
+      position: relative; display: inline-block; overflow: hidden;
+      background: repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 50%/16px 16px;
+    }
+    .crop-container img { display: block; max-width: 70vw; max-height: 60vh; }
+    .crop-selection {
+      position: absolute; border: 2px dashed #1677ff;
+      background: rgba(22,119,255,0.1); cursor: move;
+    }
+    .crop-selection .crop-handle {
+      position: absolute; width: 10px; height: 10px; background: #1677ff; border: 1px solid #fff;
+    }
+    .crop-selection .crop-handle-tl { top: -5px; left: -5px; cursor: nwse-resize; }
+    .crop-selection .crop-handle-tr { top: -5px; right: -5px; cursor: nesw-resize; }
+    .crop-selection .crop-handle-bl { bottom: -5px; left: -5px; cursor: nesw-resize; }
+    .crop-selection .crop-handle-br { bottom: -5px; right: -5px; cursor: nwse-resize; }
+    .crop-actions { margin-top: 12px; display: flex; gap: 10px; }
+    .hidden { display: none; }
+    .add-img-page-btn {
+      position: absolute; top: 8px; right: 8px; z-index: 10;
+      padding: 4px 10px; font-size: 12px; background: #1677ff; color: #fff;
+      border: none; border-radius: 4px; cursor: pointer; opacity: 0; transition: opacity 0.2s;
+    }
+    .page-block:hover .add-img-page-btn { opacity: 1; }
+
+    /* 签名弹窗 */
+    .sign-modal {
+      display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.5); z-index: 200; justify-content: center; align-items: center;
+    }
+    .sign-modal.show { display: flex; }
+    .sign-box {
+      background: #fff; border-radius: 12px; padding: 20px; width: 500px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+    }
+    .sign-box h3 { margin-bottom: 12px; font-size: 16px; color: #333; }
+    .sign-canvas {
+      width: 100%; height: 200px; border: 1px solid #d9d9d9; border-radius: 6px;
+      cursor: crosshair; touch-action: none;
+      background: repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 50%/16px 16px;
+    }
+    .sign-actions { margin-top: 12px; display: flex; gap: 10px; justify-content: flex-end; }
+    .sign-color-row { margin-top: 10px; display: flex; align-items: center; gap: 8px; font-size: 13px; color: #666; }
+    .sign-color-row input[type="color"] { width: 30px; height: 26px; border: none; cursor: pointer; }
+    .sign-color-row input[type="range"] { width: 100px; }
+    .sign-tabs { display: flex; gap: 0; margin-bottom: 12px; }
+    .sign-tab {
+      flex: 1; padding: 8px; border: 1px solid #d9d9d9; background: #fafafa;
+      cursor: pointer; font-size: 14px; transition: all 0.2s;
+    }
+    .sign-tab:first-child { border-radius: 6px 0 0 6px; }
+    .sign-tab:last-child { border-radius: 0 6px 6px 0; }
+    .sign-tab.active { background: #1677ff; color: #fff; border-color: #1677ff; }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <h1>PDF 图片编辑器</h1>
+    <button class="btn btn-primary" onclick="document.getElementById('pdfInput').click()">上传 PDF</button>
+    <button class="btn btn-primary" id="addImgBtn" onclick="document.getElementById('imgInput').click()" disabled>添加图片到当前页</button>
+    <button class="btn btn-primary" id="signBtn" onclick="openSignPad()" disabled>手写签名</button>
+    <select id="pageSelect" class="hidden" style="padding:6px 10px;border-radius:6px;border:1px solid #d9d9d9;font-size:14px;"></select>
+    <button class="btn btn-success" id="downloadBtn" onclick="downloadPDF()" disabled>下载 PDF</button>
+    <input type="file" id="pdfInput" accept=".pdf" class="hidden" onchange="handlePDFUpload(event)">
+    <input type="file" id="imgInput" accept="image/*" class="hidden">
+  </div>
+
+  <div class="upload-area" id="uploadArea">
+    <div class="upload-box" role="button" tabindex="0"
+      onclick="document.getElementById('pdfInput').click()"
+      onkeydown="if(event.key==='Enter')document.getElementById('pdfInput').click()">
+      <div class="icon">📄</div>
+      <p>点击或拖拽上传 PDF 文件</p>
+    </div>
+  </div>
+
+  <div class="container hidden" id="editorArea"></div>
+
+  <!-- 裁剪弹窗 -->
+  <div class="crop-modal" id="cropModal">
+    <div class="crop-box">
+      <h3>裁剪图片</h3>
+      <div class="crop-container" id="cropContainer">
+        <img id="cropImage">
+        <div class="crop-selection" id="cropSelection">
+          <div class="crop-handle crop-handle-tl" data-dir="tl"></div>
+          <div class="crop-handle crop-handle-tr" data-dir="tr"></div>
+          <div class="crop-handle crop-handle-bl" data-dir="bl"></div>
+          <div class="crop-handle crop-handle-br" data-dir="br"></div>
+        </div>
+      </div>
+      <div class="crop-actions">
+        <button class="btn btn-success" onclick="applyCrop()">确认裁剪</button>
+        <button class="btn" style="background:#eee;color:#333" onclick="closeCrop()">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 签名弹窗 -->
+  <div class="sign-modal" id="signModal">
+    <div class="sign-box">
+      <h3>签名</h3>
+      <div class="sign-tabs">
+        <button class="sign-tab active" onclick="switchSignTab('draw')">手写</button>
+        <button class="sign-tab" onclick="switchSignTab('text')">文字输入</button>
+      </div>
+      <div id="signDrawPanel">
+        <canvas class="sign-canvas" id="signCanvas"></canvas>
+        <div class="sign-color-row">
+          <span>颜色</span>
+          <input type="color" id="signColor" value="#000000">
+          <span>粗细</span>
+          <input type="range" id="signWidth" min="1" max="8" value="3">
+        </div>
+      </div>
+      <div id="signTextPanel" style="display:none">
+        <input type="text" id="signTextInput" placeholder="请输入签名文字" style="width:100%;padding:10px;font-size:18px;border:1px solid #d9d9d9;border-radius:6px;margin-bottom:10px;">
+        <div class="sign-color-row">
+          <span>颜色</span>
+          <input type="color" id="signTextColor" value="#000000">
+          <span>字号</span>
+          <input type="range" id="signTextSize" min="20" max="80" value="36">
+          <span id="signTextSizeLabel">36px</span>
+        </div>
+        <div class="sign-color-row">
+          <span>字体</span>
+          <select id="signFontSelect" style="padding:4px 8px;border-radius:4px;border:1px solid #d9d9d9;">
+            <option value="'楷体', KaiTi, serif">楷体</option>
+            <option value="'宋体', SimSun, serif">宋体</option>
+            <option value="cursive">手写体</option>
+            <option value="sans-serif">黑体</option>
+          </select>
+        </div>
+        <div id="signTextPreview" style="margin-top:10px;min-height:60px;border:1px dashed #d9d9d9;border-radius:6px;display:flex;align-items:center;justify-content:center;background:repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 50%/16px 16px;padding:10px;">
+          <span id="signTextPreviewText" style="font-size:36px;color:#000;font-family:'楷体',KaiTi,serif;">签名预览</span>
+        </div>
+      </div>
+      <div class="sign-actions">
+        <button class="btn btn-primary" onclick="clearSign()">清除</button>
+        <button class="btn btn-success" onclick="confirmSign()">确认</button>
+        <button class="btn" style="background:#eee;color:#333" onclick="closeSignPad()">取消</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+let pdfDoc = null;
+let pdfBytes = null;
+let scale = 1.5;
+let activePageForImg = 1;
+
+async function handlePDFUpload(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  pdfBytes = await file.arrayBuffer();
+  pdfDoc = await pdfjsLib.getDocument({ data: pdfBytes.slice(0) }).promise;
+  document.getElementById('uploadArea').classList.add('hidden');
+  const editor = document.getElementById('editorArea');
+  editor.classList.remove('hidden');
+  editor.innerHTML = '';
+  document.getElementById('downloadBtn').disabled = false;
+  document.getElementById('addImgBtn').disabled = false;
+  document.getElementById('signBtn').disabled = false;
+  const pageSelect = document.getElementById('pageSelect');
+  pageSelect.classList.remove('hidden');
+  pageSelect.innerHTML = '';
+  for (let i = 1; i <= pdfDoc.numPages; i++) {
+    const opt = document.createElement('option');
+    opt.value = i;
+    opt.textContent = `第 ${i} 页`;
+    pageSelect.appendChild(opt);
+  }
+  activePageForImg = 1;
+  pageSelect.onchange = () => { activePageForImg = parseInt(pageSelect.value); };
+
+  for (let i = 1; i <= pdfDoc.numPages; i++) {
+    await renderPageBlock(i);
+  }
+}
+
+async function renderPageBlock(num) {
+  const page = await pdfDoc.getPage(num);
+  const viewport = page.getViewport({ scale });
+  const editor = document.getElementById('editorArea');
+
+  const block = document.createElement('div');
+  block.className = 'page-block';
+  block.dataset.page = num;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+  const ctx = canvas.getContext('2d');
+  await page.render({ canvasContext: ctx, viewport }).promise;
+
+  const addBtn = document.createElement('button');
+  addBtn.className = 'add-img-page-btn';
+  addBtn.textContent = '+ 添加图片';
+  addBtn.onclick = () => {
+    activePageForImg = num;
+    document.getElementById('imgInput').click();
+  };
+
+  const label = document.createElement('div');
+  label.className = 'page-label';
+  label.textContent = `第 ${num} 页 / 共 ${pdfDoc.numPages} 页`;
+
+  block.appendChild(addBtn);
+  block.appendChild(canvas);
+  block.appendChild(label);
+  editor.appendChild(block);
+}
+
+document.getElementById('imgInput').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const block = document.querySelector(`.page-block[data-page="${activePageForImg}"]`);
+    if (block) addImageOverlay(block, ev.target.result, 50, 50, 150, 150);
+  };
+  reader.readAsDataURL(file);
+  e.target.value = '';
+});
+
+function addImageOverlay(block, src, x, y, w, h) {
+  const div = document.createElement('div');
+  div.className = 'img-overlay';
+  // 先用传入的尺寸，图片加载后按原始比例调整
+  div.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;`;
+  div.innerHTML = `<img src="${src}"><div class="resize-handle-r"></div><div class="resize-handle-b"></div><div class="resize-handle-br"></div><button class="crop-btn" title="裁剪">✂</button><button class="delete-btn" onclick="this.parentElement.remove()">×</button>`;
+  block.appendChild(div);
+
+  // 图片加载后按原始比例设置初始尺寸
+  const img = div.querySelector('img');
+  img.onload = () => {
+    const natW = img.naturalWidth;
+    const natH = img.naturalHeight;
+    if (natW && natH) {
+      const maxW = 200;
+      const dispW = Math.min(maxW, natW);
+      const dispH = dispW * (natH / natW);
+      div.style.width = dispW + 'px';
+      div.style.height = dispH + 'px';
+    }
+  };
+
+  makeDraggable(div);
+  makeResizable(div);
+
+  // 裁剪按钮
+  div.querySelector('.crop-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openCrop(div);
+  });
+}
+
+function makeDraggable(el) {
+  el.addEventListener('mousedown', (e) => {
+    if (e.target.classList.contains('resize-handle-br') || e.target.classList.contains('resize-handle-r') || e.target.classList.contains('resize-handle-b') || e.target.classList.contains('delete-btn') || e.target.classList.contains('crop-btn')) return;
+    e.preventDefault();
+    el.classList.add('active');
+    const startX = e.clientX, startY = e.clientY;
+    const origX = parseFloat(el.style.left), origY = parseFloat(el.style.top);
+    const onMove = (ev) => {
+      el.style.left = (origX + ev.clientX - startX) + 'px';
+      el.style.top = (origY + ev.clientY - startY) + 'px';
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      el.classList.remove('active');
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  });
+}
+
+function makeResizable(el) {
+  // 右下角：等比缩放
+  el.querySelector('.resize-handle-br').addEventListener('mousedown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const startX = e.clientX;
+    const origW = parseFloat(el.style.width), origH = parseFloat(el.style.height);
+    const ratio = origH / origW;
+    const onMove = (ev) => {
+      const newW = Math.max(30, origW + ev.clientX - startX);
+      el.style.width = newW + 'px';
+      el.style.height = (newW * ratio) + 'px';
+    };
+    const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  });
+
+  // 右边：只改宽度
+  el.querySelector('.resize-handle-r').addEventListener('mousedown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const startX = e.clientX;
+    const origW = parseFloat(el.style.width);
+    const onMove = (ev) => {
+      el.style.width = Math.max(30, origW + ev.clientX - startX) + 'px';
+    };
+    const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  });
+
+  // 下边：只改高度
+  el.querySelector('.resize-handle-b').addEventListener('mousedown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const startY = e.clientY;
+    const origH = parseFloat(el.style.height);
+    const onMove = (ev) => {
+      el.style.height = Math.max(30, origH + ev.clientY - startY) + 'px';
+    };
+    const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  });
+}
+
+async function downloadPDF() {
+  const { PDFDocument } = PDFLib;
+  const pdfDocLib = await PDFDocument.load(pdfBytes);
+  const pages = pdfDocLib.getPages();
+  const blocks = document.querySelectorAll('.page-block');
+
+  for (const block of blocks) {
+    const pageIdx = parseInt(block.dataset.page) - 1;
+    const page = pages[pageIdx];
+    const { width: pw, height: ph } = page.getSize();
+    const canvas = block.querySelector('canvas');
+    const cw = canvas.width, ch = canvas.height;
+    const sx = pw / cw, sy = ph / ch;
+    const overlays = block.querySelectorAll('.img-overlay');
+
+    for (const overlay of overlays) {
+      const imgSrc = overlay.querySelector('img').src;
+      const ox = parseFloat(overlay.style.left);
+      const oy = parseFloat(overlay.style.top);
+      const ow = parseFloat(overlay.style.width);
+      const oh = parseFloat(overlay.style.height);
+
+      const resp = await fetch(imgSrc);
+      const imgBytes = new Uint8Array(await resp.arrayBuffer());
+      let embedded;
+      if (imgSrc.includes('image/png') || imgSrc.includes('.png')) {
+        embedded = await pdfDocLib.embedPng(imgBytes);
+      } else {
+        try { embedded = await pdfDocLib.embedJpg(imgBytes); }
+        catch { embedded = await pdfDocLib.embedPng(imgBytes); }
+      }
+      page.drawImage(embedded, {
+        x: ox * sx,
+        y: ph - (oy * sy) - (oh * sy),
+        width: ow * sx,
+        height: oh * sy,
+      });
+    }
+  }
+
+  const outBytes = await pdfDocLib.save();
+  const blob = new Blob([outBytes], { type: 'application/pdf' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'edited.pdf';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// 手写签名
+let signCtx = null;
+let isDrawing = false;
+let signMode = 'draw'; // 'draw' or 'text'
+
+function switchSignTab(mode) {
+  signMode = mode;
+  document.querySelectorAll('.sign-tab').forEach((t, i) => {
+    t.classList.toggle('active', (i === 0 && mode === 'draw') || (i === 1 && mode === 'text'));
+  });
+  document.getElementById('signDrawPanel').style.display = mode === 'draw' ? '' : 'none';
+  document.getElementById('signTextPanel').style.display = mode === 'text' ? '' : 'none';
+}
+
+// 文字签名预览实时更新
+document.addEventListener('DOMContentLoaded', () => {
+  const textInput = document.getElementById('signTextInput');
+  const textColor = document.getElementById('signTextColor');
+  const textSize = document.getElementById('signTextSize');
+  const fontSelect = document.getElementById('signFontSelect');
+  const sizeLabel = document.getElementById('signTextSizeLabel');
+  const previewText = document.getElementById('signTextPreviewText');
+
+  function updatePreview() {
+    const txt = textInput.value || '签名预览';
+    const size = textSize.value;
+    sizeLabel.textContent = size + 'px';
+    previewText.textContent = txt;
+    previewText.style.fontSize = size + 'px';
+    previewText.style.color = textColor.value;
+    previewText.style.fontFamily = fontSelect.value;
+  }
+  textInput.addEventListener('input', updatePreview);
+  textColor.addEventListener('input', updatePreview);
+  textSize.addEventListener('input', updatePreview);
+  fontSelect.addEventListener('change', updatePreview);
+});
+
+function openSignPad() {
+  const modal = document.getElementById('signModal');
+  modal.classList.add('show');
+  switchSignTab('draw');
+  const canvas = document.getElementById('signCanvas');
+  canvas.width = canvas.offsetWidth;
+  canvas.height = canvas.offsetHeight;
+  signCtx = canvas.getContext('2d');
+  // 透明背景（棋盘格通过CSS显示）
+  signCtx.clearRect(0, 0, canvas.width, canvas.height);
+  signCtx.lineCap = 'round';
+  signCtx.lineJoin = 'round';
+
+  canvas.onmousedown = (e) => {
+    isDrawing = true;
+    signCtx.beginPath();
+    signCtx.strokeStyle = document.getElementById('signColor').value;
+    signCtx.lineWidth = document.getElementById('signWidth').value;
+    const rect = canvas.getBoundingClientRect();
+    signCtx.moveTo(e.clientX - rect.left, e.clientY - rect.top);
+  };
+  canvas.onmousemove = (e) => {
+    if (!isDrawing) return;
+    const rect = canvas.getBoundingClientRect();
+    signCtx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
+    signCtx.stroke();
+  };
+  canvas.onmouseup = () => { isDrawing = false; };
+  canvas.onmouseleave = () => { isDrawing = false; };
+
+  canvas.ontouchstart = (e) => {
+    e.preventDefault(); isDrawing = true;
+    signCtx.beginPath();
+    signCtx.strokeStyle = document.getElementById('signColor').value;
+    signCtx.lineWidth = document.getElementById('signWidth').value;
+    const rect = canvas.getBoundingClientRect();
+    const t = e.touches[0];
+    signCtx.moveTo(t.clientX - rect.left, t.clientY - rect.top);
+  };
+  canvas.ontouchmove = (e) => {
+    e.preventDefault();
+    if (!isDrawing) return;
+    const rect = canvas.getBoundingClientRect();
+    const t = e.touches[0];
+    signCtx.lineTo(t.clientX - rect.left, t.clientY - rect.top);
+    signCtx.stroke();
+  };
+  canvas.ontouchend = () => { isDrawing = false; };
+
+  document.getElementById('signTextInput').value = '';
+}
+
+function closeSignPad() {
+  document.getElementById('signModal').classList.remove('show');
+}
+
+function clearSign() {
+  if (signMode === 'draw') {
+    const canvas = document.getElementById('signCanvas');
+    signCtx.clearRect(0, 0, canvas.width, canvas.height);
+  } else {
+    document.getElementById('signTextInput').value = '';
+  }
+}
+
+function confirmSign() {
+  if (signMode === 'text') {
+    confirmTextSign();
+  } else {
+    confirmDrawSign();
+  }
+}
+
+function confirmTextSign() {
+  const text = document.getElementById('signTextInput').value.trim();
+  if (!text) { closeSignPad(); return; }
+  const color = document.getElementById('signTextColor').value;
+  const size = parseInt(document.getElementById('signTextSize').value);
+  const font = document.getElementById('signFontSelect').value;
+
+  const tmpCanvas = document.createElement('canvas');
+  const tmpCtx = tmpCanvas.getContext('2d');
+  tmpCtx.font = `${size}px ${font}`;
+  const metrics = tmpCtx.measureText(text);
+  const pad = 10;
+  const w = Math.ceil(metrics.width) + pad * 2;
+  const h = size + pad * 2;
+  tmpCanvas.width = w;
+  tmpCanvas.height = h;
+  // 透明背景，不填充
+  tmpCtx.font = `${size}px ${font}`;
+  tmpCtx.fillStyle = color;
+  tmpCtx.textBaseline = 'middle';
+  tmpCtx.fillText(text, pad, h / 2);
+
+  const signSrc = tmpCanvas.toDataURL('image/png');
+  const block = document.querySelector(`.page-block[data-page="${activePageForImg}"]`);
+  if (block) {
+    addImageOverlay(block, signSrc, 50, 50, w, h);
+  }
+  closeSignPad();
+}
+
+function confirmDrawSign() {
+  const canvas = document.getElementById('signCanvas');
+  const imgData = signCtx.getImageData(0, 0, canvas.width, canvas.height);
+  const { data, width, height } = imgData;
+  let minX = width, minY = height, maxX = 0, maxY = 0;
+  let hasContent = false;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const a = data[(y * width + x) * 4 + 3]; // alpha channel
+      if (a > 0) {
+        hasContent = true;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (!hasContent) { closeSignPad(); return; }
+
+  const pad = 10;
+  minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
+  maxX = Math.min(width - 1, maxX + pad); maxY = Math.min(height - 1, maxY + pad);
+  const cropW = maxX - minX, cropH = maxY - minY;
+
+  const tmpCanvas = document.createElement('canvas');
+  tmpCanvas.width = cropW; tmpCanvas.height = cropH;
+  const tmpCtx = tmpCanvas.getContext('2d');
+  tmpCtx.drawImage(canvas, minX, minY, cropW, cropH, 0, 0, cropW, cropH);
+
+  const signSrc = tmpCanvas.toDataURL('image/png');
+  const block = document.querySelector(`.page-block[data-page="${activePageForImg}"]`);
+  if (block) {
+    const dispW = Math.min(200, cropW);
+    const dispH = dispW * (cropH / cropW);
+    addImageOverlay(block, signSrc, 50, 50, dispW, dispH);
+  }
+  closeSignPad();
+}
+
+// 裁剪功能
+let cropTarget = null;
+
+function openCrop(overlayEl) {
+  cropTarget = overlayEl;
+  const imgSrc = overlayEl.querySelector('img').src;
+  const modal = document.getElementById('cropModal');
+  const cropImg = document.getElementById('cropImage');
+  modal.classList.add('show');
+  cropImg.src = '';
+  cropImg.src = imgSrc;
+  cropImg.onload = () => {
+    // 等一帧让浏览器完成布局
+    requestAnimationFrame(() => {
+      const sel = document.getElementById('cropSelection');
+      const cw = cropImg.clientWidth, ch = cropImg.clientHeight;
+      if (!cw || !ch) return;
+      // 用像素值设置初始裁剪框
+      const margin = 0.1;
+      sel.style.left = Math.round(cw * margin) + 'px';
+      sel.style.top = Math.round(ch * margin) + 'px';
+      sel.style.width = Math.round(cw * 0.8) + 'px';
+      sel.style.height = Math.round(ch * 0.8) + 'px';
+      initCropHandles(sel, cw, ch);
+      initCropDrag(sel, cw, ch);
+    });
+  };
+}
+
+function closeCrop() {
+  document.getElementById('cropModal').classList.remove('show');
+  cropTarget = null;
+}
+
+function initCropDrag(sel, cw, ch) {
+  sel.onmousedown = (e) => {
+    if (e.target.dataset.dir) return;
+    e.preventDefault();
+    const startX = e.clientX, startY = e.clientY;
+    const origL = sel.offsetLeft, origT = sel.offsetTop;
+    const sw = sel.offsetWidth, sh = sel.offsetHeight;
+    const onMove = (ev) => {
+      let nl = origL + ev.clientX - startX;
+      let nt = origT + ev.clientY - startY;
+      nl = Math.max(0, Math.min(cw - sw, nl));
+      nt = Math.max(0, Math.min(ch - sh, nt));
+      sel.style.left = nl + 'px'; sel.style.top = nt + 'px';
+    };
+    const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  };
+}
+
+function initCropHandles(sel, cw, ch) {
+  sel.querySelectorAll('.crop-handle').forEach(handle => {
+    handle.onmousedown = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const dir = handle.dataset.dir;
+      const startX = e.clientX, startY = e.clientY;
+      const origL = sel.offsetLeft, origT = sel.offsetTop;
+      const origW = sel.offsetWidth, origH = sel.offsetHeight;
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX, dy = ev.clientY - startY;
+        let nl = origL, nt = origT, nw = origW, nh = origH;
+        if (dir.includes('l')) { nl = Math.max(0, origL + dx); nw = origW - (nl - origL); }
+        if (dir.includes('r')) { nw = Math.min(cw - origL, origW + dx); }
+        if (dir.includes('t')) { nt = Math.max(0, origT + dy); nh = origH - (nt - origT); }
+        if (dir.includes('b')) { nh = Math.min(ch - origT, origH + dy); }
+        if (nw > 20 && nh > 20) {
+          sel.style.left = nl + 'px'; sel.style.top = nt + 'px';
+          sel.style.width = nw + 'px'; sel.style.height = nh + 'px';
+        }
+      };
+      const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); };
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    };
+  });
+}
+
+function applyCrop() {
+  if (!cropTarget) return;
+  const cropImg = document.getElementById('cropImage');
+  const sel = document.getElementById('cropSelection');
+  const dispW = cropImg.clientWidth, dispH = cropImg.clientHeight;
+  const natW = cropImg.naturalWidth, natH = cropImg.naturalHeight;
+  const rx = natW / dispW, ry = natH / dispH;
+
+  const sx = sel.offsetLeft * rx, sy = sel.offsetTop * ry;
+  const sw = sel.offsetWidth * rx, sh = sel.offsetHeight * ry;
+
+  const tmpCanvas = document.createElement('canvas');
+  tmpCanvas.width = sw; tmpCanvas.height = sh;
+  const ctx = tmpCanvas.getContext('2d');
+  ctx.drawImage(cropImg, sx, sy, sw, sh, 0, 0, sw, sh);
+
+  const croppedSrc = tmpCanvas.toDataURL('image/png');
+  const targetImg = cropTarget.querySelector('img');
+  targetImg.src = croppedSrc;
+
+  // 更新 overlay 尺寸按裁剪后比例
+  const curW = parseFloat(cropTarget.style.width);
+  const newRatio = sh / sw;
+  cropTarget.style.height = (curW * newRatio) + 'px';
+
+  closeCrop();
+}
+
+// 拖拽上传
+const uploadArea = document.getElementById('uploadArea');
+uploadArea.addEventListener('dragover', (e) => e.preventDefault());
+uploadArea.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer.files[0];
+  if (file && file.type === 'application/pdf') {
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    document.getElementById('pdfInput').files = dt.files;
+    document.getElementById('pdfInput').dispatchEvent(new Event('change'));
+  }
+});
+</script>
